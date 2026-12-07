@@ -1,0 +1,10 @@
+{
+  "appId": "com.savenest.workspace",
+  "appName": "SaveNest",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "backgroundColor": "#02040a",
+  "plugins": {
+    "FirebaseAuthentication": { "skipNativeAuth": true, "providers": ["google.com"] }
+  }
+}
