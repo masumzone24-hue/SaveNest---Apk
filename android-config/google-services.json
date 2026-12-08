@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "814327542436",
+    "project_id": "savenest-94180",
+    "storage_bucket": "savenest-94180.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:814327542436:android:7e904549953811aa1dac31",
+        "android_client_info": {
+          "package_name": "com.savenest.workspace"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "814327542436-61o3gqe3qgjpk0d508b79dl16lt5phae.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDsHA5qwEBthArLyiDZDWK5QUf87qDBFlg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "814327542436-61o3gqe3qgjpk0d508b79dl16lt5phae.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
