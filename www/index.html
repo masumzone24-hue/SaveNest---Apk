@@ -2510,6 +2510,50 @@ if(window.FB_DEFAULT_CFG&&window.FB_DEFAULT_CFG.apiKey&&window.FB_DEFAULT_CFG.pr
 let authReady=false,offlineOK=false;
 const LK="savenest_was_in";
 const setWasIn=v=>{try{v?localStorage.setItem(LK,"1"):localStorage.removeItem(LK)}catch(e){}};
+const OWN_KEY="savenest_owner",STASH="savenest_stash_";
+const KEEP=new Set([FB_CFG_KEY,LK,OWN_KEY,"masum_pm_lang","masum_pm_theme","savenest_ngrid","savenest_nsort","savenest_tsort"]);
+const isDataKey=k=>(k.startsWith("masum_")||k.startsWith("savenest_"))&&!KEEP.has(k)&&!k.startsWith(STASH);
+function stashOut(uid){
+ const o={};try{Object.keys(localStorage).filter(isDataKey).forEach(k=>{o[k]=localStorage.getItem(k)});
+ localStorage.setItem(STASH+uid,JSON.stringify(o));Object.keys(o).forEach(k=>localStorage.removeItem(k));return true}catch(e){try{localStorage.removeItem(STASH+uid)}catch(e2){}return false}
+}
+function stashIn(uid){
+ try{const raw=localStorage.getItem(STASH+uid);if(!raw)return false;const o=JSON.parse(raw);Object.keys(o).forEach(k=>localStorage.setItem(k,o[k]));localStorage.removeItem(STASH+uid);return true}catch(e){return false}
+}
+/* each account keeps its own data on this phone. returns true when the page must reload */
+function switchOwner(u){
+ let owner=null;try{owner=localStorage.getItem(OWN_KEY)}catch(e){}
+ if(owner===u.uid)return false;
+ let changed=false;
+ if(owner){if(!stashOut(owner))return false;changed=true}
+ if(stashIn(u.uid))changed=true;
+ try{localStorage.setItem(OWN_KEY,u.uid)}catch(e){}
+ return changed;
+}
+const hasContent=()=>!!((notes&&notes.length)||(items&&items.length)||(tools&&tools.length)||(bookmarks&&bookmarks.length)||(vBlob&&vBlob.ct));
+let lastPush=0;
+async function autoPush(){
+ if(!fbDb||!fbUser||!fbUser.emailVerified||!hasContent()||Date.now()-lastPush<120000)return;
+ lastPush=Date.now();
+ try{await fbDb.collection("users").doc(fbUser.uid).collection("backup").doc("full").set({payload:JSON.stringify(fullBackupData()),updatedAt:Date.now()})}catch(e){}
+}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")autoPush()});
+let autoRestored="";
+function autoRestore(){
+ if(!fbUser||!fbUser.emailVerified||autoRestored===fbUser.uid)return;
+ autoRestored=fbUser.uid;
+ setTimeout(()=>{if(fbUser&&!hasContent())fbCloudSync(false,true)},1500);
+}
+async function doSignOut(){
+ const u=fbUser;
+ try{if(u&&u.emailVerified&&hasContent()){lastPush=0;await Promise.race([autoPush(),new Promise(r=>setTimeout(r,6000))])}}catch(e){}
+ if(u)stashOut(u.uid);
+ try{localStorage.removeItem(OWN_KEY)}catch(e){}
+ try{await fbAuth.signOut()}catch(e){}
+ setWasIn(false);offlineOK=false;fbUser=null;
+ location.reload();
+}
+
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=res;s.onerror=()=>rej(new Error("load_failed"));document.head.appendChild(s)})}
 async function fbLoadProfile(){
  if(!fbDb||!fbUser)return;
@@ -2567,7 +2611,7 @@ function initFirebase(){
    fbAuth=window.firebase.auth();
    try{fbAuth.useDeviceLanguage()}catch(e){}
    fbDb=window.firebase.firestore();
-   fbAuth.onAuthStateChanged(u=>{fbUser=u||null;authReady=true;if(fbUser){fbLoadProfile();if(fbUser.emailVerified)setWasIn(true)}else{fbProf={name:"",phone:""};setWasIn(false)}render()});
+   fbAuth.onAuthStateChanged(u=>{fbUser=u||null;if(fbUser&&switchOwner(fbUser)){location.reload();return}authReady=true;if(fbUser){fbLoadProfile();if(fbUser.emailVerified){setWasIn(true);autoRestore()}}else{fbProf={name:"",phone:""};setWasIn(false)}render()});
    fbAuth.getRedirectResult().then(r=>{if(r&&r.user){toast("Signed in with Google");if(view==="profile")render()}}).catch(e=>{toast(fbErr(e,"Google sign-in failed"))});
    return true;
   }catch(e){fbInitP=null;fbAuth=null;authReady=true;try{offlineOK=localStorage.getItem(LK)==="1"}catch(e2){}render();return false}
@@ -2595,7 +2639,7 @@ async function fbGoogle(){
 }
 if(fbCfg)initFirebase();
 
-async function fbCloudSync(push=true){
+async function fbCloudSync(push=true,quiet=false){
  if(!fbDb||!fbUser){toast("Sign in first to sync");return}
  const ref=fbDb.collection("users").doc(fbUser.uid).collection("backup").doc("full");
  try{
@@ -2604,7 +2648,7 @@ async function fbCloudSync(push=true){
    toast("Synced to cloud");
   }else{
    const doc=await ref.get();
-   if(!doc.exists||!doc.data().payload){toast("No cloud backup found yet");return}
+   if(!doc.exists||!doc.data().payload){if(!quiet)toast("No cloud backup found yet");return}
    const d=JSON.parse(doc.data().payload);
    if(d&&d.app==="savenest-full"){
     const np=d.notes?readNoteBackup(JSON.stringify(d.notes)):null,pp=d.prompts?readBackup(JSON.stringify(d.prompts)):null,tp=d.tools?readToolBackup(JSON.stringify(d.tools)):null,bp=d.bookmarks?bmParseImport(JSON.stringify(d.bookmarks)):null;
@@ -2634,7 +2678,7 @@ function gateRender(){
   <div class="stack"><button class="btn primary" id="lkDone">I've verified</button><button class="btn" id="lkResend">Resend link</button><button class="btn" id="lkOut">Use another account</button></div></div>`;
   document.getElementById("lkDone").onclick=async()=>{try{await fbUser.reload();fbUser=fbAuth.currentUser;if(fbUser.emailVerified){setWasIn(true);render();toast("Email verified!")}else toast("Not verified yet")}catch(e){toast(fbErr(e,"Could not refresh"))}};
   document.getElementById("lkResend").onclick=async()=>{const bt=document.getElementById("lkResend");if(bt.disabled)return;try{await fbUser.sendEmailVerification();toast("Verification link sent. Check Inbox and Spam.");let n=45;bt.disabled=true;const tm=setInterval(()=>{n--;if(!bt.isConnected||n<=0){clearInterval(tm);if(bt.isConnected){bt.disabled=false;bt.textContent="Resend link"}}else bt.textContent="Resend in "+n+"s"},1000)}catch(e){toast(fbErr(e,"Could not send the link"))}};
-  document.getElementById("lkOut").onclick=async()=>{try{await fbAuth.signOut()}catch(e){}fbUser=null;render()};
+  document.getElementById("lkOut").onclick=()=>doSignOut();
   return true;
  }
  app.innerHTML=head+`<h2 style="margin:10px 0 6px">Welcome to SaveNest</h2><p class="muted" style="margin:0 0 18px">Sign in or create an account to open your workspace.</p><div class="stack"><button class="btn primary" id="lkIn">Sign In / Create Account</button></div></div>`;
@@ -2669,7 +2713,7 @@ function authSheet(){
   };
   q("#fbPush").onclick=()=>fbCloudSync(true);
   q("#fbPull").onclick=()=>fbCloudSync(false);
-  q("#fbOut").onclick=async()=>{try{await fbAuth.signOut();fbUser=null;fbProf={name:"",phone:""};setWasIn(false);offlineOK=false;ov.remove();render();toast("Signed out")}catch(e){toast("Could not sign out")}};
+  q("#fbOut").onclick=()=>{toast("Signing out…");doSignOut()};
   return;
  }
 
@@ -2759,6 +2803,7 @@ Object.assign(BN,{"Account & Cloud Sync":"অ্যাকাউন্ট ও ক
 Object.assign(BN,{"Keep IDs, passwords, backup codes and recovery keys safe, locked with a master password.": "আইডি, পাসওয়ার্ড, ব্যাকআপ কোড ও রিকভারি কী মাস্টার পাসওয়ার্ড দিয়ে নিরাপদে রাখুন।", "Not set up": "এখনো সেটআপ হয়নি", "Save websites and online resources with categories, tags and notes.": "ওয়েবসাইট ও অনলাইন রিসোর্স ক্যাটাগরি, ট্যাগ ও নোটসহ সেভ করুন।", "⇅ Export": "⇅ এক্সপোর্ট", "▦ Stats": "▦ পরিসংখ্যান", "＋ Custom Categories": "＋ কাস্টম ক্যাটাগরি", "Confirm master password": "মাস্টার পাসওয়ার্ড আবার দিন", "Create Vault": "ভল্ট তৈরি করুন", "Create a master password to lock your vault.": "ভল্ট লক করতে একটি মাস্টার পাসওয়ার্ড বানান।", "I understand: if I forget this password, my vault cannot be recovered by anyone.": "আমি বুঝি: এই পাসওয়ার্ড ভুলে গেলে কেউ আমার ভল্ট ফিরিয়ে দিতে পারবে না।", "Master password (at least 8 characters)": "মাস্টার পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)", "Restore from a backup": "ব্যাকআপ থেকে রিস্টোর করুন", "Deleted prompts, tools, bookmarks and categories can be restored here.": "মুছে ফেলা প্রম্পট, টুল, বুকমার্ক ও ক্যাটাগরি এখান থেকে ফিরিয়ে আনা যাবে।", "Settings, account and tools": "সেটিংস, অ্যাকাউন্ট ও টুলস", "Get this from Firebase Console → Project Settings → Web App.": "Firebase Console → Project Settings → Web App থেকে নিন।", "At least 6 characters": "কমপক্ষে ৬ অক্ষর", "Your full name": "আপনার পুরো নাম", "Paste Firebase Config JSON": "Firebase Config এখানে পেস্ট করুন", "Paste your Firebase config below once to enable Google & Email login.": "Google ও ইমেইল লগইন চালু করতে নিচে একবার Firebase config পেস্ট করুন।", "Save & Connect": "সেভ করে কানেক্ট করুন", "⚙ Firebase Config": "⚙ Firebase কনফিগ", "Signed in with Google": "Google দিয়ে সাইন ইন হয়েছে", "Opening Google…": "Google খুলছে…", "Account created! Verification link sent.": "অ্যাকাউন্ট তৈরি হয়েছে! ভেরিফিকেশন লিংক পাঠানো হয়েছে।", "Account created, but the link could not be sent. Tap Resend.": "অ্যাকাউন্ট তৈরি হয়েছে, কিন্তু লিংক যায়নি। আবার পাঠান চাপুন।", "Verification link sent. Check Inbox and Spam.": "ভেরিফিকেশন লিংক পাঠানো হয়েছে। ইনবক্স ও স্প্যাম দেখুন।", "Could not send the link": "লিংক পাঠানো যায়নি", "Resend link": "আবার পাঠান", "Invalid config. Paste the firebaseConfig block from Firebase.": "কনফিগ ঠিক নেই। Firebase-এর firebaseConfig অংশটি পেস্ট করুন।", "Could not connect to Firebase. Check your internet and config.": "Firebase-এর সাথে সংযোগ হয়নি। ইন্টারনেট ও কনফিগ দেখুন।", "Google sign-in failed": "Google সাইন-ইন হয়নি", "Sign in failed": "সাইন ইন হয়নি", "Could not create account": "অ্যাকাউন্ট তৈরি হয়নি", "Could not send reset link": "রিসেট লিংক পাঠানো যায়নি", "No internet connection. Please check and try again.": "ইন্টারনেট নেই। যাচাই করে আবার চেষ্টা করুন।", "This email address is not valid.": "ইমেইল ঠিকানাটি সঠিক নয়।", "Enter your email first.": "আগে ইমেইল দিন।", "No account found with this email.": "এই ইমেইলে কোনো অ্যাকাউন্ট নেই।", "Wrong password.": "পাসওয়ার্ড ভুল।", "Wrong email or password.": "ইমেইল বা পাসওয়ার্ড ভুল।", "An account with this email already exists. Please sign in.": "এই ইমেইলে আগেই অ্যাকাউন্ট আছে। সাইন ইন করুন।", "Password must be at least 6 characters.": "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।", "Too many attempts. Please wait a few minutes and try again.": "অনেকবার চেষ্টা হয়েছে। কয়েক মিনিট পর আবার চেষ্টা করুন।", "The sign-in window was blocked. Allow pop-ups or try again.": "সাইন-ইন উইন্ডো আটকে গেছে। পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।", "Sign-in window was closed.": "সাইন-ইন উইন্ডো বন্ধ করা হয়েছে।", "This sign-in method is turned off. In Firebase Console → Authentication → Sign-in method, enable it.": "এই সাইন-ইন পদ্ধতি বন্ধ আছে। Firebase Console → Authentication → Sign-in method-এ চালু করুন।", "Firebase API key is wrong. Re-paste the config.": "Firebase API key ভুল। কনফিগ আবার পেস্ট করুন।", "Google sign-in is not set up in the app yet. Please use Email sign-in for now.": "অ্যাপে Google সাইন-ইনের জন্য নেটিভ প্লাগইন লাগে। সর্বশেষ APK বিল্ড ব্যবহার করুন।"});
 Object.assign(BN,{"Firebase config is missing. Tap Firebase Config below and paste it first.":"Firebase config নেই। নিচে Firebase Config চেপে আগে সেটা পেস্ট করুন।"});
 Object.assign(BN,{"Verify your email": "ইমেইল ভেরিফাই করুন", "We sent a verification link to": "আমরা একটি ভেরিফিকেশন লিংক পাঠিয়েছি এখানে:", "Open the link in that email (check Spam too), then tap the button below.": "ওই ইমেইলের লিংকে ক্লিক করুন (স্প্যামও দেখুন), তারপর নিচের বাটন চাপুন।", "I've verified": "আমি ভেরিফাই করেছি", "Use another account": "অন্য অ্যাকাউন্ট ব্যবহার করুন", "Welcome to SaveNest": "SaveNest-এ স্বাগতম", "Sign in or create an account to open your workspace.": "আপনার ওয়ার্কস্পেস খুলতে সাইন ইন করুন বা অ্যাকাউন্ট খুলুন।", "Sign In / Create Account": "সাইন ইন / অ্যাকাউন্ট খুলুন", "Loading…": "লোড হচ্ছে…", "Not verified yet": "এখনো ভেরিফাই হয়নি", "Email verified!": "ইমেইল ভেরিফাই হয়েছে!", "Could not refresh": "রিফ্রেশ করা যায়নি"});
+Object.assign(BN,{"Signing out…":"সাইন আউট হচ্ছে…"});
 bmLoad();
 initStore();
 })();
